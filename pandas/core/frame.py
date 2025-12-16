@@ -669,9 +669,32 @@ class DataFrame(NDFrame, OpsMixin):
 
     @property
     def _constructor(self) -> type[DataFrame]:
+        """
+        Return the constructor for this class.
+
+        Returns
+        -------
+        type[DataFrame]
+            The DataFrame class constructor.
+        """
         return DataFrame
 
     def _constructor_from_mgr(self, mgr, axes) -> DataFrame:
+        """
+        Construct a DataFrame from a Manager.
+
+        Parameters
+        ----------
+        mgr : BlockManager
+            The internal manager object.
+        axes : list
+            The axes for the new DataFrame.
+
+        Returns
+        -------
+        DataFrame
+            A new DataFrame constructed from the manager.
+        """
         df = DataFrame._from_mgr(mgr, axes=axes)
 
         if type(self) is DataFrame:
@@ -691,6 +714,21 @@ class DataFrame(NDFrame, OpsMixin):
     _constructor_sliced: Callable[..., Series] = Series
 
     def _constructor_sliced_from_mgr(self, mgr, axes) -> Series:
+        """
+        Construct a Series from a Manager.
+
+        Parameters
+        ----------
+        mgr : SingleBlockManager
+            The internal manager object.
+        axes : list
+            The axes for the new Series.
+
+        Returns
+        -------
+        Series
+            A new Series constructed from the manager.
+        """
         ser = Series._from_mgr(mgr, axes)
         ser._name = None  # caller is responsible for setting real name
 
@@ -1399,7 +1437,27 @@ class DataFrame(NDFrame, OpsMixin):
         na_rep: str,
         quoting,  # int csv.QUOTE_FOO from stdlib
     ) -> DataFrame:
-        # helper used by to_csv
+        """
+        Prepare DataFrame values for CSV export.
+
+        Parameters
+        ----------
+        float_format : str or callable, optional
+            Format string or callable for floating point numbers.
+        date_format : str, optional
+            Format string for datetime objects.
+        decimal : str
+            Character to use as decimal separator.
+        na_rep : str
+            String representation of NA values.
+        quoting : int
+            CSV quoting constant from the csv module.
+
+        Returns
+        -------
+        DataFrame
+            DataFrame with values formatted for CSV export.
+        """
         mgr = self._mgr.get_values_for_csv(
             float_format=float_format,
             date_format=date_format,
@@ -4481,13 +4539,39 @@ class DataFrame(NDFrame, OpsMixin):
             self._set_item(key, value)
 
     def _setitem_slice(self, key: slice, value) -> None:
-        # NB: we can't just use self.loc[key] = value because that
-        #  operates on labels and we need to operate positional for
-        #  backwards-compat, xref GH#31469
+        """
+        Set item using a slice key.
+
+        Parameters
+        ----------
+        key : slice
+            The slice object specifying which rows to set.
+        value : scalar, Series, or DataFrame
+            The value to set.
+
+        Notes
+        -----
+        Uses positional indexing rather than label-based indexing
+        for backwards compatibility.
+        """
         self.iloc[key] = value
 
     def _setitem_array(self, key, value) -> None:
-        # also raises Exception if object array with NA values
+        """
+        Set items using an array-like key.
+
+        Parameters
+        ----------
+        key : array-like
+            Boolean array or array of column names/indices.
+        value : scalar, array-like, Series, or DataFrame
+            The value(s) to set.
+
+        Raises
+        ------
+        ValueError
+            If boolean indexer length doesn't match index length.
+        """
         if com.is_bool_indexer(key):
             # bool indexer is indexing along rows
             if len(key) != len(self.index):
@@ -4526,11 +4610,28 @@ class DataFrame(NDFrame, OpsMixin):
                 self._iset_not_inplace(key, value)
 
     def _iset_not_inplace(self, key, value) -> None:
-        # GH#39510 when setting with df[key] = obj with a list-like key and
-        #  list-like value, we iterate over those listlikes and set columns
-        #  one at a time.  This is different from dispatching to
-        #  `self.loc[:, key]= value`  because loc.__setitem__ may overwrite
-        #  data inplace, whereas this will insert new arrays.
+        """
+        Set columns without modifying data inplace.
+
+        Parameters
+        ----------
+        key : list-like
+            Column names or indices to set.
+        value : array-like
+            Values to set for the columns.
+
+        Raises
+        ------
+        ValueError
+            If columns length doesn't match key length.
+        NotImplementedError
+            If key entries are not in self.columns when columns are not unique.
+
+        Notes
+        -----
+        Unlike loc.__setitem__, this method inserts new arrays rather than
+        overwriting data inplace.
+        """
 
         def igetitem(obj, i: int):
             # Note: we catch DataFrame obj before getting here, but
@@ -4570,8 +4671,23 @@ class DataFrame(NDFrame, OpsMixin):
                 self.columns = orig_columns
 
     def _setitem_frame(self, key, value) -> None:
-        # support boolean setting with DataFrame input, e.g.
-        # df[df > df2] = 0
+        """
+        Set items using a DataFrame or 2-d ndarray as the key.
+
+        Parameters
+        ----------
+        key : DataFrame or ndarray
+            Boolean mask for conditional setting.
+        value : scalar or array-like
+            Value to set where key is True.
+
+        Raises
+        ------
+        ValueError
+            If array conditional is not same shape as self.
+        TypeError
+            If key does not contain boolean values only.
+        """
         if isinstance(key, np.ndarray):
             if key.shape != self.shape:
                 raise ValueError("Array conditional must be same shape as self")
@@ -4585,6 +4701,22 @@ class DataFrame(NDFrame, OpsMixin):
         self._where(-key, value, inplace=True)
 
     def _set_item_frame_value(self, key, value: DataFrame) -> None:
+        """
+        Set a column using a DataFrame value.
+
+        Parameters
+        ----------
+        key : Hashable
+            Column label to set.
+        value : DataFrame
+            DataFrame containing the values to set.
+
+        Raises
+        ------
+        ValueError
+            If columns length doesn't match key or if DataFrame has
+            multiple/zero columns when setting a single column.
+        """
         self._ensure_valid_index(value)
 
         # align columns
@@ -4650,12 +4782,41 @@ class DataFrame(NDFrame, OpsMixin):
         inplace: bool = False,
         refs: BlockValuesRefs | None = None,
     ) -> None:
-        # when called from _set_item_mgr loc can be anything returned from get_loc
+        """
+        Set item in the internal manager by integer location.
+
+        Parameters
+        ----------
+        loc : int, slice, or ndarray
+            Integer location(s) to set.
+        value : array-like
+            Value to set at the location.
+        inplace : bool, default False
+            Whether to modify data inplace.
+        refs : BlockValuesRefs or None, default None
+            Reference tracking object for copy-on-write.
+        """
         self._mgr.iset(loc, value, inplace=inplace, refs=refs)
 
     def _set_item_mgr(
         self, key, value: ArrayLike, refs: BlockValuesRefs | None = None
     ) -> None:
+        """
+        Set item in the internal manager by key.
+
+        Parameters
+        ----------
+        key : Hashable
+            Column label to set.
+        value : ArrayLike
+            Value to set for the column.
+        refs : BlockValuesRefs or None, default None
+            Reference tracking object for copy-on-write.
+
+        Notes
+        -----
+        If the key doesn't exist, inserts at the end of the columns.
+        """
         try:
             loc = self._info_axis.get_loc(key)
         except KeyError:
@@ -4665,8 +4826,22 @@ class DataFrame(NDFrame, OpsMixin):
             self._iset_item_mgr(loc, value, refs=refs)
 
     def _iset_item(self, loc: int, value: Series, inplace: bool = True) -> None:
-        # We are only called from _replace_columnwise which guarantees that
-        # no reindex is necessary
+        """
+        Set item by integer location using a Series value.
+
+        Parameters
+        ----------
+        loc : int
+            Integer location of the column to set.
+        value : Series
+            Series containing the values to set.
+        inplace : bool, default True
+            Whether to modify data inplace.
+
+        Notes
+        -----
+        Called from _replace_columnwise which guarantees no reindex is necessary.
+        """
         self._iset_item_mgr(loc, value._values, inplace=inplace, refs=value._references)
 
     def _set_item(self, key, value) -> None:
@@ -4774,6 +4949,19 @@ class DataFrame(NDFrame, OpsMixin):
         return obj.__finalize__(self)
 
     def _get_item(self, item: Hashable) -> Series:
+        """
+        Return column as a Series by label.
+
+        Parameters
+        ----------
+        item : Hashable
+            Column label to retrieve.
+
+        Returns
+        -------
+        Series
+            The column as a Series.
+        """
         loc = self.columns.get_loc(item)
         return self._ixs(loc, axis=1)
 
@@ -8306,6 +8494,21 @@ class DataFrame(NDFrame, OpsMixin):
     # Arithmetic Methods
 
     def _cmp_method(self, other, op):
+        """
+        Perform comparison operation between DataFrame and other.
+
+        Parameters
+        ----------
+        other : scalar, Series, or DataFrame
+            Object to compare with.
+        op : callable
+            Comparison operator function.
+
+        Returns
+        -------
+        DataFrame
+            Result of the comparison operation.
+        """
         axis: Literal[1] = 1  # only relevant for Series other case
 
         self, other = self._align_for_op(other, axis, flex=False, level=None)
@@ -8315,6 +8518,21 @@ class DataFrame(NDFrame, OpsMixin):
         return self._construct_result(new_data, other=other)
 
     def _arith_method(self, other, op):
+        """
+        Perform arithmetic operation between DataFrame and other.
+
+        Parameters
+        ----------
+        other : scalar, Series, or DataFrame
+            Object to perform arithmetic with.
+        op : callable
+            Arithmetic operator function.
+
+        Returns
+        -------
+        DataFrame
+            Result of the arithmetic operation.
+        """
         if self._should_reindex_frame_op(other, op, 1, None, None):
             return self._arith_method_with_reindex(other, op)
 
@@ -8400,8 +8618,27 @@ class DataFrame(NDFrame, OpsMixin):
         )
 
     def _combine_frame(self, other: DataFrame, func, fill_value=None):
-        # at this point we have `self._indexed_same(other)`
+        """
+        Combine two DataFrames using the given function.
 
+        Parameters
+        ----------
+        other : DataFrame
+            The other DataFrame to combine with.
+        func : callable
+            Binary function to apply element-wise.
+        fill_value : scalar, optional
+            Value to fill missing values before applying func.
+
+        Returns
+        -------
+        DataFrame
+            Result of combining the two DataFrames.
+
+        Notes
+        -----
+        Assumes self._indexed_same(other) is True.
+        """
         if fill_value is None:
             # since _arith_op may be called in a loop, avoid function call
             #  overhead if possible by doing this check once
@@ -8674,6 +8911,28 @@ class DataFrame(NDFrame, OpsMixin):
     def _flex_arith_method(
         self, other, op, *, axis: Axis = "columns", level=None, fill_value=None
     ):
+        """
+        Perform flexible arithmetic operation with alignment.
+
+        Parameters
+        ----------
+        other : scalar, Series, or DataFrame
+            Object to perform arithmetic with.
+        op : callable
+            Arithmetic operator function.
+        axis : {0 or 'index', 1 or 'columns'}, default 'columns'
+            Whether to compare by index or columns.
+        level : int or label, optional
+            Broadcast across a level, matching Index values on the
+            passed MultiIndex level.
+        fill_value : float or None, default None
+            Fill existing missing values before operation.
+
+        Returns
+        -------
+        DataFrame
+            Result of the arithmetic operation.
+        """
         axis = self._get_axis_number(axis) if axis is not None else 1
 
         if self._should_reindex_frame_op(other, op, axis, fill_value, level):
@@ -8724,18 +8983,62 @@ class DataFrame(NDFrame, OpsMixin):
         return out
 
     def __divmod__(self, other) -> tuple[DataFrame, DataFrame]:
-        # Naive implementation, room for optimization
+        """
+        Return integer division and modulo of DataFrame and other.
+
+        Parameters
+        ----------
+        other : scalar, Series, or DataFrame
+            Object to compute divmod with.
+
+        Returns
+        -------
+        tuple of DataFrame
+            A tuple containing (quotient, remainder).
+        """
         div = self // other
         mod = self - div * other
         return div, mod
 
     def __rdivmod__(self, other) -> tuple[DataFrame, DataFrame]:
-        # Naive implementation, room for optimization
+        """
+        Return integer division and modulo of other and DataFrame.
+
+        Parameters
+        ----------
+        other : scalar, Series, or DataFrame
+            Object to compute divmod with.
+
+        Returns
+        -------
+        tuple of DataFrame
+            A tuple containing (quotient, remainder).
+        """
         div = other // self
         mod = other - div * self
         return div, mod
 
     def _flex_cmp_method(self, other, op, *, axis: Axis = "columns", level=None):
+        """
+        Perform flexible comparison operation with alignment.
+
+        Parameters
+        ----------
+        other : scalar, Series, or DataFrame
+            Object to compare with.
+        op : callable
+            Comparison operator function.
+        axis : {0 or 'index', 1 or 'columns'}, default 'columns'
+            Whether to compare by index or columns.
+        level : int or label, optional
+            Broadcast across a level, matching Index values on the
+            passed MultiIndex level.
+
+        Returns
+        -------
+        DataFrame
+            Result of the comparison operation.
+        """
         axis = self._get_axis_number(axis) if axis is not None else 1
 
         self, other = self._align_for_op(other, axis, flex=True, level=level)
@@ -11179,6 +11482,25 @@ class DataFrame(NDFrame, OpsMixin):
         other: Series,
         ignore_index: bool = False,
     ) -> DataFrame:
+        """
+        Append a Series as a row to the DataFrame.
+
+        Parameters
+        ----------
+        other : Series
+            The Series to append as a row.
+        ignore_index : bool, default False
+            If True, do not use the index labels.
+
+        Returns
+        -------
+        DataFrame
+            DataFrame with the Series appended as a row.
+
+        Notes
+        -----
+        This is an internal method used by loc setitem operations.
+        """
         assert isinstance(other, Series), type(other)
 
         if other.name is None and not ignore_index:
@@ -12132,6 +12454,31 @@ class DataFrame(NDFrame, OpsMixin):
         filter_type=None,
         **kwds,
     ):
+        """
+        Perform reduction operation along the specified axis.
+
+        Parameters
+        ----------
+        op : callable
+            Reduction function to apply.
+        name : str
+            Name of the reduction operation.
+        axis : {0 or 'index', 1 or 'columns'}, default 0
+            Axis along which to apply the reduction.
+        skipna : bool, default True
+            Exclude NA/null values when computing the result.
+        numeric_only : bool, default False
+            Include only float, int, boolean columns.
+        filter_type : str or None, default None
+            Filter type for boolean operations.
+        **kwds
+            Additional keyword arguments to pass to the reduction function.
+
+        Returns
+        -------
+        Series or scalar
+            Result of the reduction operation.
+        """
         assert filter_type is None or filter_type == "bool", filter_type
         out_dtype = "bool" if filter_type == "bool" else None
 
